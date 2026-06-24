@@ -4,22 +4,29 @@ namespace App\Controllers;
 
 use App\Controllers\BaseController;
 use CodeIgniter\HTTP\ResponseInterface;
+use App\Services\RajaOngkirService;
+
+use App\Models\TransactionModel;
+use App\Models\TransactionDetailModel;
 
 class TransaksiController extends BaseController
 {
     protected $cart;
+    protected $transactionModel;
+    protected $transactionDetailModel;
 
-        public function __construct()
-        {
-            helper(['number', 'form']);
-            $this->cart = service('cart');
-        }
-
-    public function index()
-{
+    public function __construct()
+    {
+        helper(['number', 'form']);
+        $this->cart = service('cart');
+        $this->transactionModel = new TransactionModel();
+        $this->transactionDetailModel = new TransactionDetailModel();
+    }
+public function index()
+{  
     $data = [
         'items' => $this->cart->contents(),
-        'total' => $this->cart->total(),
+        'total' => $this->cart->total() 
     ];
 
     return view('v_keranjang', $data);
@@ -33,7 +40,7 @@ public function cart_add()
 	    'price'   => $this->request->getPost('harga'),
 	    'name'    => $this->request->getPost('nama'),
 	    'options' => [
-	        'foto' => $this->request->getPost('foto')
+	    'foto' => $this->request->getPost('foto')
 	    ]
 	]);
 	
@@ -45,6 +52,7 @@ public function cart_add()
 	
 	return redirect()->to(base_url('/'));
 } 
+
 public function cart_edit()
 {
     $i = 1;
@@ -64,6 +72,7 @@ public function cart_edit()
 
     return redirect()->to(base_url('keranjang'));
 }
+
 public function cart_delete($rowid)
 {
     $this->cart->remove($rowid);
@@ -75,6 +84,7 @@ public function cart_delete($rowid)
 
     return redirect()->to(base_url('keranjang'));
 }
+
 public function cart_clear()
 {
     $this->cart->destroy();
@@ -84,6 +94,140 @@ public function cart_clear()
         'Keranjang berhasil dikosongkan'
     );
 
+    return redirect()->to(base_url('keranjang'));
+}
+public function checkout()
+{  
+    $service = new RajaOngkirService();
+    $response = $service->getDestination('semarang');
+    $response2 = $service->getCost('64999','65042','1000','jne');
+    
+    $data = [
+        'items' => $this->cart->contents(),
+        'total' => $this->cart->total() ,
+        'response' => $response,
+        'response2' => $response2
+    ];
+
+    return view('v_checkout', $data);
+}
+
+public function destinations()
+{
+    $search = $this->request->getGet('q'); 
+
+    if (empty($search)){
+        return $this->response->setJSON([
+            'results' => []
+        ]);
+    }
+    $service = new RajaOngkirService();
+    $response = $service->getDestination($search);
+
+    $results = [];
+    $data = $response['data'] ?? [];
+
+    foreach ($data as $item) {
+        $results[] = [
+            'id'   => $item['id'],
+            'text' => $item['label']
+        ];
+    }
+
+    return $this->response->setJSON([
+        'results' => $results
+    ]);
+}
+public function costs()
+{
+    $origin = '64999';
+    $destination = $this->request->getGet('destination');
+    $weight = '1000';
+    $courier = 'jne'; 
+
+    $service = new RajaOngkirService();
+    $response = $service->getCost($origin, $destination, $weight, $courier);
+
+    $results = [];
+    $data = $response['data'] ?? [];
+
+    foreach ($data as $item) {
+        $results[] = [
+            'service'     => $item['service'],
+            'description' => $item['description'],
+            'cost'        => $item['cost'],
+            'etd'         => $item['etd']
+        ];
+    }
+
+    return $this->response->setJSON($results);
+}
+
+public function buy()
+{ 
+    $cartItems = $this->cart->contents();
+
+    // Jika keranjang kosong, kembalikan ke keranjang (bukan back() agar tidak stuck)
+    if (empty($cartItems)) {
+        return redirect()->to(base_url('keranjang'))->with('error', 'Keranjang Anda kosong!');
+    }
+
+    $db = \Config\Database::connect();
+    $db->transStart(); 
+
+    $subtotal = 0;
+    foreach ($cartItems as $item) {
+        $subtotal += $item['qty'] * $item['price'];
+    }
+
+    $ongkir = (int) $this->request->getPost('ongkir');
+
+    $transaction = [
+        'username'    => $this->request->getPost('username'),
+        'alamat'      => $this->request->getPost('alamat'),
+        'ongkir'      => $ongkir,
+        'total_harga' => $subtotal + $ongkir,
+        'status'      => 'Pending', // Ubah 0 menjadi 'Pending' jika kolom database Anda varchar
+    ];
+
+    // 1. Insert Transaction Utama
+    if (!$this->transactionModel->insert($transaction)) {
+        $db->transRollback();
+        // MENGHENTIKAN PROGRAM & MENAMPILKAN ERROR JIKA GAGAL INSERT
+        dd("GAGAL INSERT TRANSAKSI UTAMA: ", $this->transactionModel->errors());
+    }
+
+    $transactionId = $this->transactionModel->getInsertID();
+
+    // 2. Insert Transaction Detail
+    foreach ($cartItems as $item) {
+        $dataDetail = [
+            'transaction_id' => $transactionId,
+            'product_id'     => $item['id'],
+            'jumlah'         => $item['qty'],
+            'diskon'         => 0,
+            'subtotal_harga' => $item['qty'] * $item['price'] 
+        ];
+
+        if (!$this->transactionDetailModel->insert($dataDetail)) {
+            $db->transRollback();
+            // MENGHENTIKAN PROGRAM & MENAMPILKAN ERROR JIKA GAGAL DETAIL
+            dd("GAGAL INSERT DETAIL TRANSAKSI: ", $this->transactionDetailModel->errors());
+        }
+    }
+
+    $db->transComplete();
+
+    // Jika terjadi masalah pada sistem database secara menyeluruh
+    if (!$db->transStatus()) {
+        return redirect()->back()->with('error', 'Sistem Database Gagal memproses Transaksi.');
+    }
+
+    // 3. Hapus session keranjang belanja 
+    $this->cart->destroy();
+    
+    // 4. Redirect kembali ke keranjang agar terlihat kosong
+    session()->setFlashdata('success', 'Checkout berhasil! Data telah masuk ke database.');
     return redirect()->to(base_url('keranjang'));
 }
 }
