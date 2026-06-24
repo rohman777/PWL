@@ -190,7 +190,7 @@ public function buy()
         'status'      => 'Pending', // Ubah 0 menjadi 'Pending' jika kolom database Anda varchar
     ];
 
-    // 1. Insert Transaction Utama
+    // Insert Transaction Utama
     if (!$this->transactionModel->insert($transaction)) {
         $db->transRollback();
         // MENGHENTIKAN PROGRAM & MENAMPILKAN ERROR JIKA GAGAL INSERT
@@ -199,7 +199,7 @@ public function buy()
 
     $transactionId = $this->transactionModel->getInsertID();
 
-    // 2. Insert Transaction Detail
+    // Insert Transaction Detail
     foreach ($cartItems as $item) {
         $dataDetail = [
             'transaction_id' => $transactionId,
@@ -223,11 +223,28 @@ public function buy()
         return redirect()->back()->with('error', 'Sistem Database Gagal memproses Transaksi.');
     }
 
-    // 3. Hapus session keranjang belanja 
+    // Hapus session keranjang belanja 
     $this->cart->destroy();
     
-    // 4. Redirect kembali ke keranjang agar terlihat kosong
+    //Redirect kembali ke keranjang agar terlihat kosong
     session()->setFlashdata('success', 'Checkout berhasil! Data telah masuk ke database.');
     return redirect()->to(base_url('keranjang'));
+}
+public function history()
+{
+    $username = session()->get('username'); 
+ 
+    $transactions = $this->transactionModel->where('username', $username)->findAll();
+    $transactionIds = array_column($transactions, 'id');
+
+    $products = $this->transactionDetailModel->getProductsByTransactionIds($transactionIds);
+
+    $data = [
+        'username'      => $username,
+        'transactions'  => $transactions,
+        'products'      => $products
+    ]; 
+
+    return view('v_history', $data);
 }
 }
