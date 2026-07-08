@@ -43,6 +43,15 @@
                 'readonly' => true]) ?>
         </div>
         <div class="col-12">
+            <?= form_label('Kode Voucher', 'voucher_code', ['class' => 'form-label']) ?>
+            <?= form_input([
+                'name'        => 'voucher_code',
+                'id'          => 'voucher_code',
+                'class'       => 'form-control',
+                'placeholder' => 'Masukkan kode voucher (opsional)']) ?>
+            <small class="text-muted">Tersedia: PROMO2025 (10%), PROMO2026 (15%), AKHIRTAHUN (25%)</small>
+        </div>
+        <div class="col-12">
             <?= form_submit('submit', 'Buat Pesanan', ['class' => 'btn btn-primary w-100']) ?>
         </div>
 
@@ -69,14 +78,28 @@
                 </tr>
                 <?php endforeach; endif; ?>
                 <tr>
-                    <td colspan="2"></td>
-                    <td>Subtotal</td>
+                    <td colspan="3">Subtotal</td>
                     <td><?= number_to_currency($total, 'IDR') ?></td>
                 </tr>
                 <tr>
-                    <td colspan="2"></td>
-                    <td>Total</td>
-                    <td><span id="total" class="fw-bold text-primary"><?= number_to_currency($total, 'IDR') ?></span></td>
+                    <td colspan="3" class="text-success">Diskon Voucher</td>
+                    <td id="diskon_voucher" class="text-success">-IDR 0</td>
+                </tr>
+                <tr>
+                    <td colspan="3">Biaya Jasa</td>
+                    <td id="biaya_jasa">IDR 0</td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="text-success">Free Mouse</td>
+                    <td id="free_mouse" class="text-success">IDR 0</td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="fw-bold">Subtotal (+Jasa-Voucher-Free Mouse)</td>
+                    <td id="subtotal_akhir" class="fw-bold">IDR 0</td>
+                </tr>
+                <tr>
+                    <td colspan="3" class="fw-bold text-primary">Grand Total (incl. Ongkir)</td>
+                    <td><span id="grand_total" class="fw-bold text-primary">IDR 0</span></td>
                 </tr>
             </tbody>
         </table>
@@ -88,13 +111,37 @@
 <script>
 $(document).ready(function() {
     let ongkir = 0;
-    let subtotal = parseInt(<?= $total ?>);
+    const subtotal = parseInt(<?= $total ?>);
 
-    function hitungTotal() {
-        let total = subtotal + ongkir;
-        $("#ongkir").val(ongkir);
-        $("#total").text(`IDR ${total.toLocaleString('id-ID')}`);
-        $("#total_harga").val(total); // Mengisi nilai angka bersih ke input hidden
+    const voucherRates = {
+        'PROMO2025': 0.10,
+        'PROMO2026': 0.15,
+        'AKHIRTAHUN': 0.25
+    };
+
+    function formatIDR(num) {
+        return `IDR ${Math.round(num).toLocaleString('id-ID')}`;
+    }
+
+    function hitungSemua() {
+        let voucherInput = $('#voucher_code').val().toUpperCase().trim();
+        let voucherRate = voucherRates[voucherInput] || 0;
+
+        let biayaJasaRate = subtotal <= 10000000 ? 0.01 : 0.02;
+        let biayaJasa = subtotal * biayaJasaRate;
+        let diskonVoucher = subtotal * voucherRate;
+        let freeMouse = subtotal > 15000000 ? 150000 : 0;
+
+        let subtotalAkhir = subtotal + biayaJasa - diskonVoucher - freeMouse;
+        let grandTotal = subtotalAkhir + ongkir;
+
+        $('#biaya_jasa').text(formatIDR(biayaJasa));
+        $('#diskon_voucher').text(diskonVoucher > 0 ? `-${formatIDR(diskonVoucher)}` : formatIDR(0));
+        $('#free_mouse').text(freeMouse > 0 ? `-${formatIDR(freeMouse)}` : formatIDR(0));
+        $('#subtotal_akhir').text(formatIDR(subtotalAkhir));
+        $('#grand_total').text(formatIDR(grandTotal));
+        $('#ongkir').val(ongkir);
+        $('#total_harga').val(Math.round(grandTotal));
     }
 
     $('#kelurahan').select2({
@@ -118,7 +165,7 @@ $(document).ready(function() {
         let id_kelurahan = $(this).val();
         $("#layanan").html('<option value="">-- Loading Layanan --</option>');
         ongkir = 0;
-        hitungTotal(); 
+        hitungSemua(); 
 
         $.ajax({
             url: "<?= site_url('ajax/costs') ?>", 
@@ -141,8 +188,14 @@ $(document).ready(function() {
     $("#layanan").on('change', function() {
         let val = $(this).val();
         ongkir = val ? parseInt(val) : 0;
-        hitungTotal();
-    }); 
+        hitungSemua();
+    });
+
+    $("#voucher_code").on('keyup change', function() {
+        hitungSemua();
+    });
+
+    hitungSemua();
 });
 </script>
 <?= $this->endSection() ?>

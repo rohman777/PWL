@@ -17,7 +17,7 @@ class TransaksiController extends BaseController
 
     public function __construct()
     {
-        helper(['number', 'form']);
+        helper(['number', 'form', 'promo']);
         $this->cart = service('cart');
         $this->transactionModel = new TransactionModel();
         $this->transactionDetailModel = new TransactionDetailModel();
@@ -181,19 +181,29 @@ public function buy()
     }
 
     $ongkir = (int) $this->request->getPost('ongkir');
+    $voucherCode = trim((string) $this->request->getPost('voucher_code'));
+
+    $biayaJasa     = hitung_biaya_jasa($subtotal);
+    $diskonVoucher = hitung_diskon_voucher($subtotal, $voucherCode);
+    $freeMouse     = hitung_free_mouse($subtotal);
+
+    $totalAkhir = $subtotal + $biayaJasa - $diskonVoucher - $freeMouse + $ongkir;
 
     $transaction = [
-        'username'    => $this->request->getPost('username'),
-        'alamat'      => $this->request->getPost('alamat'),
-        'ongkir'      => $ongkir,
-        'total_harga' => $subtotal + $ongkir,
-        'status'      => 'Pending', // Ubah 0 menjadi 'Pending' jika kolom database Anda varchar
+        'username'       => $this->request->getPost('username'),
+        'alamat'         => $this->request->getPost('alamat'),
+        'ongkir'         => $ongkir,
+        'biaya_jasa'     => $biayaJasa,
+        'voucher_code'   => $voucherCode !== '' ? strtoupper($voucherCode) : null,
+        'diskon_voucher' => $diskonVoucher,
+        'free_mouse'     => $freeMouse,
+        'total_harga'    => $totalAkhir,
+        'status'         => 'Pending', 
     ];
 
     // Insert Transaction Utama
     if (!$this->transactionModel->insert($transaction)) {
         $db->transRollback();
-        // MENGHENTIKAN PROGRAM & MENAMPILKAN ERROR JIKA GAGAL INSERT
         dd("GAGAL INSERT TRANSAKSI UTAMA: ", $this->transactionModel->errors());
     }
 
@@ -211,7 +221,6 @@ public function buy()
 
         if (!$this->transactionDetailModel->insert($dataDetail)) {
             $db->transRollback();
-            // MENGHENTIKAN PROGRAM & MENAMPILKAN ERROR JIKA GAGAL DETAIL
             dd("GAGAL INSERT DETAIL TRANSAKSI: ", $this->transactionDetailModel->errors());
         }
     }
