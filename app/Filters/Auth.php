@@ -25,7 +25,10 @@ class Auth implements FilterInterface
      */
     public function before(RequestInterface $request, $arguments = null)
     {
-        //
+        if (!session()->get('username')) {
+            session()->setFlashdata('error', 'Silakan login terlebih dahulu.');
+            return redirect()->to(base_url('login'));
+        }
     }
 
     /**
